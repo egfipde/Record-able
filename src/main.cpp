@@ -133,6 +133,8 @@ namespace {
     std::array<int, PboCount> pboDue{};
     size_t pboWrite = 0, pboPending = 0;
     int carriedFrames = 0; // timeline owed by frames dropped on overload
+    constexpr bool UseAsyncReadback = false; // off while debugging zero-frame clips
+    int captureCalls = 0;
 
     using GenBuffersProc = void (APIENTRY *)(GLsizei, GLuint*);
     using DeleteBuffersProc = void (APIENTRY *)(GLsizei, GLuint const*);
@@ -767,6 +769,7 @@ namespace {
         recordingPolicy = std::move(policy);
         framesSent = 0;
         carriedFrames = 0;
+        captureCalls = 0;
         stopAt.reset();
         practiceDuringClip = inPracticeOrTest();
         releasePbos();
@@ -812,6 +815,7 @@ namespace {
 
     void stop(bool keepPartialRecording) {
         if (!recording) return;
+        log::info("Record-able: [debug] stopping after {} capture calls, keep={}", captureCalls, keepPartialRecording);
         bool audioDetached = detachAudio();
         if (keepPartialRecording) flushPbos();
         releasePbos();
@@ -831,6 +835,7 @@ namespace {
     }
 
     void capture() {
+        if (++captureCalls == 1) log::info("Record-able: [debug] capture entered");
         if (encoder->failed()) {
             log::error("Record-able: encoder worker or audio writer reported a failure; stopping capture");
             notify("Recording pipeline failed; see session FFmpeg log", NotificationIcon::Error);
@@ -907,7 +912,7 @@ namespace {
 
         const size_t frameBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
         std::vector<uint8_t> pixels;
-        const bool async = pboApi().ok() && (pbos[0] || createPbos(frameBytes));
+        const bool async = UseAsyncReadback && pboApi().ok() && (pbos[0] || createPbos(frameBytes));
         if (!async) {
             pixels = encoder->acquireVideoBuffer(frameBytes);
             if (pixels.size() != frameBytes) {
@@ -1044,7 +1049,7 @@ class $modify(RecordAblePlayLayer, PlayLayer) {
         bool isCurrent = this == currentPlayLayer;
         // A manual reset also ends the current attempt's clip. Never combine
         // two attempts into one "best run" recording.
-        if (isCurrent && recording) stop();
+        if (isCurrent && recording) { log::info("Record-able: [debug] stop reason: level reset"); stop(); }
         PlayLayer::resetLevel();
         if (isCurrent) {
             // Progress belongs to one attempt, independent of recording mode.
@@ -1056,7 +1061,7 @@ class $modify(RecordAblePlayLayer, PlayLayer) {
     void onQuit() {
         if (this == currentPlayLayer) {
             updateBestPercent();
-            if (recording) stop();
+            if (recording) { log::info("Record-able: [debug] stop reason: quit level"); stop(); }
             currentPlayLayer = nullptr;
             currentLevelKey.clear();
             overlayLabel = nullptr;
@@ -1075,6 +1080,7 @@ class $modify(CCEGLView) {
 
         bool manualToggle = std::exchange(toggleRequested, false);
         if (manualToggle) {
+            log::info("Record-able: [debug] toggle pressed, recording={}", recording);
             if (recording) {
                 stop();
             } else {
@@ -1091,7 +1097,7 @@ class $modify(CCEGLView) {
                 autoStartPending = false;
         }
 
-        if (recording && stopAt && Clock::now() >= *stopAt) stop();
+        if (recording && stopAt && Clock::now() >= *stopAt) { log::info("Record-able: [debug] stop reason: death/complete delay"); stop(); }
 
         if (recording) capture(); // pre-swap GL_BACK contains the completed game frame
 
