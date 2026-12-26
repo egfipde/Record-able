@@ -3,6 +3,7 @@
 #endif
 #include <Geode/Geode.hpp>
 #include <Geode/binding/FMODAudioEngine.hpp>
+#include <Geode/modify/CCDirector.hpp>
 #include <Geode/modify/CCEGLView.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Windows.h>
@@ -135,6 +136,9 @@ namespace {
     int carriedFrames = 0; // timeline owed by frames dropped on overload
     constexpr bool UseAsyncReadback = false; // off while debugging zero-frame clips
     int captureCalls = 0;
+    int swapCalls = 0, drawCalls = 0; // since recording started
+    unsigned int swapSerial = 0;
+    GLenum readSource = GL_BACK;
 
     using GenBuffersProc = void (APIENTRY *)(GLsizei, GLuint*);
     using DeleteBuffersProc = void (APIENTRY *)(GLsizei, GLuint const*);
@@ -770,6 +774,7 @@ namespace {
         framesSent = 0;
         carriedFrames = 0;
         captureCalls = 0;
+        swapCalls = drawCalls = 0;
         stopAt.reset();
         practiceDuringClip = inPracticeOrTest();
         releasePbos();
@@ -815,7 +820,7 @@ namespace {
 
     void stop(bool keepPartialRecording) {
         if (!recording) return;
-        log::info("Record-able: [debug] stopping after {} capture calls, keep={}", captureCalls, keepPartialRecording);
+        log::info("Record-able: [debug] stopping after {} capture calls, {} swaps, {} draws, keep={}", captureCalls, swapCalls, drawCalls, keepPartialRecording);
         bool audioDetached = detachAudio();
         if (keepPartialRecording) flushPbos();
         releasePbos();
@@ -939,7 +944,7 @@ namespace {
             // Capture before the native swap from GL_BACK: this is the completed
             // frame rendered by Geometry Dash. Do not silently substitute the
             // previous GL_FRONT image if the back-buffer read fails.
-            glReadBuffer(GL_BACK);
+            glReadBuffer(readSource);
             captureError = glGetError();
             if (captureError == GL_NO_ERROR) {
                 glReadPixels(captureX, captureY, width, height, GL_RGBA, GL_UNSIGNED_BYTE, async ? nullptr : pixels.data());
@@ -1072,8 +1077,8 @@ class $modify(RecordAblePlayLayer, PlayLayer) {
     }
 };
 
-class $modify(CCEGLView) {
-    void swapBuffers() {
+namespace {
+    void frameTick() {
         reapRetiringEncoders();
         updateGameFrameRate();
         if (currentPlayLayer) updateBestPercent();
@@ -1085,6 +1090,7 @@ class $modify(CCEGLView) {
                 stop();
             } else {
                 auto result = start(false);
+                log::info("Record-able: [debug] start returned {}, recording={}", static_cast<int>(result), recording);
                 if (result == StartResult::Started) autoStartPending = false;
             }
         }
@@ -1109,7 +1115,29 @@ class $modify(CCEGLView) {
             overlayWasRecording = recording;
             overlayStateKnown = true;
         }
+    }
+}
+
+class $modify(CCEGLView) {
+    void swapBuffers() {
+        ++swapSerial;
+        ++swapCalls;
+        readSource = GL_BACK; // completed frame, not yet swapped
+        frameTick();
         CCEGLView::swapBuffers();
+    }
+};
+
+// Fallback for frames that are presented without reaching the hook above.
+class $modify(CCDirector) {
+    void drawScene() {
+        const auto before = swapSerial;
+        CCDirector::drawScene();
+        ++drawCalls;
+        if (swapSerial == before) {
+            readSource = GL_FRONT; // the frame has already been presented
+            frameTick();
+        }
     }
 };
 
