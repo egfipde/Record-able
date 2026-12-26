@@ -161,14 +161,14 @@ bool Encoder::start(EncoderSettings settings, Callback done) {
         const bool hardwareEncoder = s.codec != L"libx264";
         const wchar_t* outputPixelFormat = hardwareEncoder ? L"nv12" : L"yuv420p";
         auto filter = s.outputHeight > 0
-            ? L"vflip,scale=-2:" + std::to_wstring(s.outputHeight) + L":flags=lanczos"
+            ? L"vflip,scale=-2:" + std::to_wstring(s.outputHeight) + L":flags=fast_bilinear"
             : std::wstring(L"vflip");
         auto command = quote(s.ffmpeg)
-            + L" -hide_banner -nostdin -nostats -y -loglevel warning -f rawvideo -pixel_format rgba -video_size "
+            + L" -hide_banner -nostdin -nostats -y -loglevel warning -f rawvideo -pixel_format bgra -video_size "
             + std::to_wstring(s.width) + L"x" + std::to_wstring(s.height)
             + L" -framerate " + std::to_wstring(s.fps)
             + L" -i pipe:0 -an -vf " + filter + L" -c:v " + s.codec
-            + (s.codec == L"libx264" ? L" -preset veryfast" : L"")
+            + (s.codec == L"libx264" ? L" -preset ultrafast" : L"")
             + L" -b:v " + std::to_wstring(s.bitrate) + L"M -pix_fmt " + outputPixelFormat
             + L" -movflags +faststart " + quote(videoPath);
 

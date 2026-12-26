@@ -134,7 +134,7 @@ namespace {
     std::array<int, PboCount> pboDue{};
     size_t pboWrite = 0, pboPending = 0;
     int carriedFrames = 0; // timeline owed by frames dropped on overload
-    constexpr bool UseAsyncReadback = false; // off while debugging zero-frame clips
+    constexpr bool UseAsyncReadback = true;
     int captureCalls = 0;
     bool autoClip = false; // only automatic clips end with the attempt
     int swapCalls = 0, drawCalls = 0; // since recording started
@@ -949,7 +949,7 @@ namespace {
             glReadBuffer(readSource);
             captureError = glGetError();
             if (captureError == GL_NO_ERROR) {
-                glReadPixels(captureX, captureY, width, height, GL_RGBA, GL_UNSIGNED_BYTE, async ? nullptr : pixels.data());
+                glReadPixels(captureX, captureY, width, height, 0x80E1 /* GL_BGRA */, GL_UNSIGNED_BYTE, async ? nullptr : pixels.data());
                 captureError = glGetError();
             }
         }
