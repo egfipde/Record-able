@@ -136,6 +136,7 @@ namespace {
     int carriedFrames = 0; // timeline owed by frames dropped on overload
     constexpr bool UseAsyncReadback = false; // off while debugging zero-frame clips
     int captureCalls = 0;
+    bool autoClip = false; // only automatic clips end with the attempt
     int swapCalls = 0, drawCalls = 0; // since recording started
     unsigned int swapSerial = 0;
     GLenum readSource = GL_BACK;
@@ -742,7 +743,7 @@ namespace {
         }
 
         int outputHeight = selectedOutputHeight();
-        bool keepBest = currentPlayLayer && mod->getSettingValue<bool>("keep-best-runs");
+        bool keepBest = automatic && currentPlayLayer && mod->getSettingValue<bool>("keep-best-runs");
         std::string levelKey = keepBest ? currentLevelKey : std::string{};
         if (keepBest && levelKey.empty()) {
             log::warn("Record-able: Keep My Best Runs enabled but this level has no stable key; saving a regular recording instead");
@@ -774,6 +775,7 @@ namespace {
         framesSent = 0;
         carriedFrames = 0;
         captureCalls = 0;
+        autoClip = automatic;
         swapCalls = drawCalls = 0;
         stopAt.reset();
         practiceDuringClip = inPracticeOrTest();
@@ -1039,14 +1041,14 @@ class $modify(RecordAblePlayLayer, PlayLayer) {
         if (this == currentPlayLayer) updateBestPercent();
         PlayLayer::destroyPlayer(player, object);
         // Also called for the anticheat spike and blocked (noclip) deaths.
-        if (this == currentPlayLayer && recording && !stopAt && player && player->m_isDead)
+        if (this == currentPlayLayer && recording && autoClip && !stopAt && player && player->m_isDead)
             stopAt = Clock::now() + std::chrono::milliseconds(1200);
     }
 
     void levelComplete() {
         if (this == currentPlayLayer) bestPercent = 100;
         PlayLayer::levelComplete();
-        if (this == currentPlayLayer && recording)
+        if (this == currentPlayLayer && recording && autoClip)
             stopAt = Clock::now() + std::chrono::seconds(4);
     }
 
@@ -1054,12 +1056,12 @@ class $modify(RecordAblePlayLayer, PlayLayer) {
         bool isCurrent = this == currentPlayLayer;
         // A manual reset also ends the current attempt's clip. Never combine
         // two attempts into one "best run" recording.
-        if (isCurrent && recording) { log::info("Record-able: [debug] stop reason: level reset"); stop(); }
+        if (isCurrent && recording && autoClip) { log::info("Record-able: [debug] stop reason: level reset"); stop(); }
         PlayLayer::resetLevel();
         if (isCurrent) {
             // Progress belongs to one attempt, independent of recording mode.
             bestPercent = 0;
-            autoStartPending = Mod::get()->getSettingValue<bool>("auto-record");
+            autoStartPending = !recording && Mod::get()->getSettingValue<bool>("auto-record");
         }
     }
 
